@@ -1,0 +1,82 @@
+---
+title: "Developing data products -- R Markdown and Leaflet"
+author: "Konstantin Zakharov"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+## Summary
+This webpage hosts an HTML-rendered R Markdown document featuring an interactive Leaflet map. It shows clusters of Döner/Shawarma Imbisse in Berlin. Restaurant locations are sourced from OpenStreetMap, retrieved via the Overpass API, and processed with the Simple Features (sf) package.
+
+## Data Loading and Preparation
+
+### Load OpenStreetMap points
+```{r}
+library(osmdata)
+library(sf)
+library(dplyr)
+
+# get bounding box for Berlin
+bbox <- getbb("Berlin")
+# the query terms we are interested in
+terms <- c("döner","doener","doner","kebab","shawarma")
+
+# for Overpass refer to https://wiki.openstreetmap.org/wiki/Overpass_API
+
+# build an Overpass query by cuisine
+q_cuisine <- opq(bbox) %>%
+  add_osm_feature("amenity", c("restaurant","fast_food")) %>%
+  add_osm_feature("cuisine", terms, value_exact = FALSE)
+
+# build an Overpass query by name
+q_name <- opq(bbox) |>
+  add_osm_feature("amenity", c("restaurant","fast_food")) %>%
+  add_osm_feature("name", terms, value_exact = FALSE)
+
+# get the data in a sf (spatial) format by cuisine
+data_cuisine <- osmdata_sf(q_cuisine)
+# get the data in a sf (spatial) format by cuisine
+data_name <- osmdata_sf(q_name)
+
+```
+
+### Transform data
+```{r}
+# keep only required columns
+data_cuisine <- data_cuisine$osm_points %>%
+  select(osm_id, name, cuisine, brand, geometry)
+# for some reason, when selecting by name, it misses the "brand"
+data_name <- data_name$osm_points %>%
+  select(osm_id, name, cuisine, geometry)
+
+# merge the data
+points <- bind_rows(data_cuisine, data_name) %>%
+  # keep only unique
+  distinct(osm_id, .keep_all = TRUE) %>%
+  # add the label info and transform the coordinates
+  mutate(
+    title = coalesce(name, brand, "Unnamed"),
+    popup = if_else(is.na(cuisine), title, paste0(title, " — ", cuisine)),
+    lng   = st_coordinates(geometry)[,1],
+    lat   = st_coordinates(geometry)[,2]
+  )
+```
+
+
+## Leaflet Map
+```{r}
+library(leaflet)
+
+leaflet(points) %>%
+  addTiles() %>%
+  addCircleMarkers(
+    lng = ~lng, lat = ~lat,
+    radius = 5,
+    popup = ~popup,
+    clusterOptions = markerClusterOptions()
+  )
+```
